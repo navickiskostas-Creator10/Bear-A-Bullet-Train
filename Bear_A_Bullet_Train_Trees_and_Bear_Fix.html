@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Masked Stickman on the Bullet Train</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:#101a2b; color:#f5f7fb; display:grid; place-items:center; padding:18px; }
+  .app { width:min(100%,1600px); }
+  h1 { margin:0 0 5px; font-size:clamp(1.5rem,4vw,2.4rem); }
+  .sub { margin:0 0 16px; color:#b9c7d9; }
+  canvas { display:block; width:100%; aspect-ratio:1600/562; border:1px solid #53677e; border-radius:16px; background:#9ed7ed; box-shadow:0 18px 55px #0007; }
+  .controls { display:flex; flex-wrap:wrap; align-items:center; gap:14px 22px; margin-top:15px; padding:14px 16px; border-radius:14px; background:#1b2a40; }
+  .speed { flex:1 1 270px; }
+  .speedline { display:flex; justify-content:space-between; gap:12px; margin-bottom:8px; }
+  input[type=range] { width:100%; accent-color:#57d5c3; }
+  .toggle { display:flex; align-items:center; gap:9px; white-space:nowrap; }
+  .toggle input { width:20px; height:20px; accent-color:#57d5c3; }
+  select { background:#263b55; color:#f5f7fb; border:1px solid #71869e; border-radius:8px; padding:7px; }
+  button { border:0; border-radius:10px; padding:10px 15px; color:#102033; background:#57d5c3; font-weight:700; cursor:pointer; }
+  button:hover { filter:brightness(1.08); }
+  #status { flex:1 1 100%; color:#c5d5e8; font-size:.95rem; min-height:1.4em; }
+  .hint { color:#91a5bd; font-size:.85rem; margin:10px 2px 0; }
+  button.boost-on { background:#ffd45c; color:#332400; }
+</style>
+</head>
+<body>
+<main class="app">
+  <h1>🥷 Masked Stickman on the Bullet Train</h1>
+  <p class="sub">Two original Sapsan trainsets coupled together, each with its own working pantograph.</p>
+  <canvas id="scene" width="1600" height="562" aria-label="Animated masked stickman riding on top of a bullet train"></canvas>
+  <section class="controls">
+    <div class="speed">
+      <div class="speedline"><label for="speed">Speed target</label><strong><span id="speedValue">250</span> km/h actual</strong></div>
+      <input id="speed" type="range" min="0" max="1200" value="250" step="10">
+    </div>
+    <label class="toggle"><input id="auto" type="checkbox"> Auto speed-up</label>
+    <label class="toggle">Main character <select id="characterModelSelect"><option value="stickman">Masked Stickman</option><option value="sideBear">Original Bear (side view)</option><option value="frontBear">Very Original Bear (front view)</option></select></label>
+    <label class="toggle">Scenery <select id="scenery"><option value="forest">Forest</option><option value="mountains">Mountains</option></select></label>
+    <label class="toggle">Stickman grip <select id="grip"><option value="side">Side handrails</option><option value="back">Rear end</option><option value="pantograph">Front train pantograph</option><option value="pantograph2">Rear train pantograph</option><option value="noseFront">Front nose</option><option value="noseBack">Back nose</option></select></label>
+    <button id="frontBoost" type="button">Front pantograph: Engage</button>
+    <button id="rearBoost" type="button">Rear pantograph: Engage</button>
+    <button id="gripAnim">Grab</button>
+    <button id="jump">Jump off train</button>
+    <button id="slip">Slip</button>
+    <button id="reset">Reset stickman</button>
+    <label class="toggle">Friend character <select id="friendModelSelect"><option value="friend">Red Friend</option><option value="sideBear">Original Bear (side view)</option><option value="frontBear">Very Original Bear (front view)</option></select></label>
+    <label class="toggle">Friend grip <select id="friendGrip"><option value="side">Side handrails</option><option value="back">Rear end</option><option value="pantograph">Front train pantograph</option><option value="pantograph2">Rear train pantograph</option><option value="noseFront">Front nose</option><option value="noseBack">Back nose</option></select></label>
+    <button id="friendGrab">Friend: Grab</button>
+    <button id="friendJump">Friend: Jump</button>
+    <button id="friendSlip">Friend: Slip</button>
+    <button id="friendReset">Reset friend</button>
+    <div id="status" role="status">The stickman is enjoying the ride. Try increasing the speed!</div>
+  </section>
+  <p class="hint">Tip: set a target speed and the train will accelerate or brake smoothly. Maximum speed: 1200 km/h.</p>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('scene'), ctx = canvas.getContext('2d');
+  const slider = document.getElementById('speed'), speedValue = document.getElementById('speedValue');
+  const auto = document.getElementById('auto'), status = document.getElementById('status');
+  const scenerySelect = document.getElementById('scenery');
+  const characterModelSelect = document.getElementById('characterModelSelect');
+  const friendModelSelect = document.getElementById('friendModelSelect');
+  [characterModelSelect, friendModelSelect].forEach(el => el.addEventListener('change', () => { status.textContent = 'Character model updated.'; }));
+  const gripSelect = document.getElementById('grip');
+  const frontBoostBtn = document.getElementById('frontBoost');
+  const rearBoostBtn = document.getElementById('rearBoost');
+  let frontBoostOn = false, rearBoostOn = false;
+  const friendGripSelect = document.getElementById('friendGrip');
+  const friendGrabBtn = document.getElementById('friendGrab'), friendJumpBtn = document.getElementById('friendJump');
+  const friendSlipBtn = document.getElementById('friendSlip'), friendResetBtn = document.getElementById('friendReset');
+  const gripAnimBtn = document.getElementById('gripAnim');
+  let gripDemoStart = -1, gripDemoUntil = 0, noseGripPose = false, grabbed = false;
+  const reset = document.getElementById('reset');
+  const jumpBtn = document.getElementById('jump');
+  const slipBtn = document.getElementById('slip');
+  let speed = 250, targetSpeed = 250, time = 0, fallen = false, fallX = 490, fallY = 320, fallVX = 0, fallVY = 0, fallRot = 0, bearX = 490, bearY = 320;
+  let friendFallen=false, friendFallX=660, friendFallY=320, friendFallVX=0, friendFallVY=0, friendFallRot=0, friendX=660, friendY=320, friendGrabbed=false, friendGripDemoStart=-1, friendGripDemoUntil=0, friendNoseGripPose=false;
+  let last = performance.now(), wind = [];
+  let pantographLiftA = 0, pantographLiftB = 0; // independent pantograph animation for each train
+  for (let i=0;i<68;i++) wind.push({x:Math.random()*1600,y:Math.random()*360,len:15+Math.random()*55});
+  // Initialize the layered clouds used by draw() and the speed-based drift in frame().
+  const clouds = Array.from({length:12}, (_,i) => ({
+    x: (i * 157) % 1700 - 50,
+    y: 65 + (i % 4) * 38,
+    scale: 0.65 + (i % 3) * 0.22,
+    opacity: 0.48 + (i % 4) * 0.12,
+    layer: 0.55 + (i % 3) * 0.35
+  }));
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  function line(x1,y1,x2,y2,color,width=2) {
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  function drawStickman(x,y,rot=0,gripping=true,lie=0,isRed=false,pullingPantograph=false) {
+    // Simple masked stickman, viewed from the side.
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot + lie);
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    const ink=isRed?'#b51f2b':'#17212b', skin='#f4f4f4', mask=isRed?'#74131d':'#202a36';
+    const farLeg=isRed?'#e04450':'#46515d';
+    // Far leg
+    ctx.strokeStyle=farLeg; ctx.lineWidth=7;
+    ctx.beginPath(); ctx.moveTo(-5,20); ctx.lineTo(-15,47); ctx.stroke();
+    // Torso
+    ctx.strokeStyle=ink; ctx.lineWidth=9;
+    ctx.beginPath(); ctx.moveTo(0,-8); ctx.lineTo(0,23); ctx.stroke();
+    // Near leg
+    ctx.lineWidth=8;
+    ctx.beginPath(); ctx.moveTo(0,20); ctx.lineTo(15,48); ctx.stroke();
+    // Arms: reach down to grip the train, or lift when not gripping.
+    ctx.lineWidth=7;
+    ctx.beginPath();
+    if(gripping && pullingPantograph){
+      const pull = Math.sin(time*.018)*3;
+      ctx.moveTo(-2,-3); ctx.quadraticCurveTo(-17,-25-pull,-23,-48-pull);
+      ctx.moveTo(5,-4); ctx.quadraticCurveTo(22,-25-pull,27,-48-pull);
+    } else if(gripping && noseGripPose){
+      ctx.moveTo(-1,-3); ctx.quadraticCurveTo(20,12,43,26);
+      ctx.moveTo(5,-3); ctx.quadraticCurveTo(28,9,55,22);
+    } else if(gripping){
+      ctx.moveTo(-2,-3); ctx.quadraticCurveTo(13,13,22,30);
+      ctx.moveTo(5,-4); ctx.quadraticCurveTo(26,10,39,28);
+    } else {
+      ctx.moveTo(-2,-3); ctx.lineTo(-20,-18);
+      ctx.moveTo(5,-4); ctx.lineTo(25,-16);
+    }
+    ctx.stroke();
+    // Small gloves/hands
+    if(gripping){
+      ctx.fillStyle=ink; ctx.beginPath();
+      if(pullingPantograph){ctx.arc(-23,-48-Math.sin(time*.018)*3,4.5,0,Math.PI*2);ctx.arc(27,-48-Math.sin(time*.018)*3,4.5,0,Math.PI*2);}
+      else if(noseGripPose){ctx.arc(43,26,4.5,0,Math.PI*2);ctx.arc(55,22,4.5,0,Math.PI*2);}
+      else {ctx.arc(22,30,4.5,0,Math.PI*2);ctx.arc(39,28,4.5,0,Math.PI*2);}
+      ctx.fill();
+    }
+    // Head
+    ctx.fillStyle=skin; ctx.strokeStyle=ink; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.arc(5,-34,20,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    // Left-facing profile: the pointed mask/nose faces the train's travel direction.
+    ctx.fillStyle=mask;
+    ctx.beginPath(); ctx.moveTo(-13,-31); ctx.lineTo(-22,-27); ctx.lineTo(-14,-23);
+    ctx.quadraticCurveTo(3,-13,20,-21); ctx.lineTo(22,-30);
+    ctx.quadraticCurveTo(3,-37,-13,-31); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle=mask; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(-13,-30); ctx.lineTo(-18,-25); ctx.moveTo(19,-29); ctx.lineTo(26,-24); ctx.stroke();
+    // Visible eye looks toward the left, where the train is travelling.
+    ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(-5,-39,2.7,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function drawFallMotionBlur(x,y,rot,vx,vy,isRed=false) {
+    // Soft trailing silhouettes create directional motion blur while a stickman is airborne.
+    const velocity=Math.hypot(vx,vy);
+    if(velocity<0.15) return;
+    const nx=vx/velocity, ny=vy/velocity;
+    ctx.save();
+    for(let i=4;i>=1;i--){
+      const distance=i*(3.2+Math.min(velocity,9)*0.85);
+      ctx.globalAlpha=0.035+(5-i)*0.012;
+      drawBear(x-nx*distance,y-ny*distance,rot-i*0.018,false,0,isRed);
+    }
+    // A few fine streaks reinforce the direction without obscuring the character.
+    ctx.globalAlpha=0.16;
+    ctx.lineCap='round';
+    for(let i=0;i<5;i++){
+      const side=(i-2)*7;
+      const startX=x-nx*(12+i*3)-ny*side;
+      const startY=y-ny*(12+i*3)+nx*side;
+      ctx.strokeStyle=isRed?'#d85b62':'#8cabbc';
+      ctx.lineWidth=1.2+(5-i)*0.25;
+      ctx.beginPath();
+      ctx.moveTo(startX,startY);
+      ctx.lineTo(startX-nx*(10+velocity*1.5),startY-ny*(10+velocity*1.5));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawTrainUnit(pantographLift, isSecondUnit) {
+    // Original Sapsan train unit; duplicated without changing its artwork.
+    // train body
+    const grad=ctx.createLinearGradient(0,365,0,500); grad.addColorStop(0,'#f8fbff'); grad.addColorStop(1,'#aebdca');
+    ctx.fillStyle=grad; ctx.beginPath();
+    ctx.moveTo(8,424); ctx.lineTo(125,350); ctx.quadraticCurveTo(145,342,175,342);
+    ctx.lineTo(825,342); ctx.quadraticCurveTo(855,342,875,350); ctx.lineTo(992,424);
+    ctx.lineTo(982,466); ctx.lineTo(18,466); ctx.closePath(); ctx.fill();
+    // blue stripe
+    ctx.fillStyle='#087eaa'; ctx.fillRect(92,390,816,25);
+    ctx.beginPath(); ctx.moveTo(8,424); ctx.lineTo(92,390); ctx.lineTo(92,415); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(992,424); ctx.lineTo(908,390); ctx.lineTo(908,415); ctx.closePath(); ctx.fill();
+    // windshield and windows
+    ctx.fillStyle='#183b59'; ctx.beginPath(); ctx.moveTo(40,405); ctx.lineTo(75,366); ctx.quadraticCurveTo(95,356,125,356); ctx.lineTo(145,356); ctx.lineTo(145,390); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(960,405); ctx.lineTo(925,366); ctx.quadraticCurveTo(905,356,875,356); ctx.lineTo(855,356); ctx.lineTo(855,390); ctx.closePath(); ctx.fill();
+    for(let x=205;x<800;x+=105){ctx.fillStyle='#244e68';ctx.fillRect(x,360,75,19);ctx.strokeStyle='#dce8f2';ctx.lineWidth=3;ctx.strokeRect(x,360,75,19);}
+    // roof panel under bear
+    ctx.fillStyle='#d9e1e8'; ctx.fillRect(300,342,350,12);
+    // Detailed articulated pantograph: insulated feet, crossed scissor arms,
+    // sliding joints and a carbon contact shoe. The mechanism rises smoothly
+    // when a rider operates the boost control.
+    const lift = pantographLift;
+    const shoeY = 326 - lift*188;
+    const leftBase={x:578,y:348}, rightBase={x:662,y:348};
+    const leftTop={x:594,y:shoeY+5}, rightTop={x:646,y:shoeY+5};
+    ctx.fillStyle='#263b55'; ctx.fillRect(566,343,108,8);
+    ctx.fillStyle='#71879a'; ctx.fillRect(572,338,18,8); ctx.fillRect(650,338,18,8);
+    // Insulators
+    for(const x of [580,660]){ctx.fillStyle='#e6edf2';ctx.fillRect(x-5,329,10,12);ctx.fillStyle='#587187';ctx.fillRect(x-7,335,14,3);}
+    // Scissor arms
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.strokeStyle='#34495e'; ctx.lineWidth=8;
+    ctx.beginPath(); ctx.moveTo(leftBase.x,leftBase.y); ctx.lineTo(rightTop.x,rightTop.y); ctx.moveTo(rightBase.x,rightBase.y); ctx.lineTo(leftTop.x,leftTop.y); ctx.stroke();
+    ctx.strokeStyle='#8799a8'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(leftBase.x,leftBase.y); ctx.lineTo(rightTop.x,rightTop.y); ctx.moveTo(rightBase.x,rightBase.y); ctx.lineTo(leftTop.x,leftTop.y); ctx.stroke();
+    // Central hinge and end pivots
+    for(const pt of [leftBase,rightBase,{x:620,y:(348+shoeY+5)/2},{x:594,y:shoeY+5},{x:646,y:shoeY+5}]){
+      ctx.fillStyle='#24384b';ctx.beginPath();ctx.arc(pt.x,pt.y,5,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#b9c8d3';ctx.beginPath();ctx.arc(pt.x,pt.y,2,0,Math.PI*2);ctx.fill();
+    }
+    // Top bar and carbon contact strip
+    ctx.strokeStyle='#34495e';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(leftTop.x,leftTop.y);ctx.lineTo(rightTop.x,rightTop.y);ctx.stroke();
+    ctx.fillStyle='#1f2c39';ctx.fillRect(581,shoeY-3,78,7);
+    ctx.fillStyle='#c6d3dc';ctx.fillRect(584,shoeY-5,72,3);
+    // Small return springs on the lower frame
+    ctx.strokeStyle='#d2a84d';ctx.lineWidth=2;
+    for(const x of [590,650]){ctx.beginPath();ctx.moveTo(x,346);for(let i=0;i<5;i++)ctx.lineTo(x+(i%2?5:-5),338-i*3);ctx.stroke();}
+    // Overhead catenary and support wires
+    ctx.strokeStyle='#4b5c6b'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(0,125); ctx.lineTo(1000,125); ctx.stroke();
+    ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(594,125); ctx.lineTo(594,shoeY-5); ctx.moveTo(646,125); ctx.lineTo(646,shoeY-5); ctx.stroke();
+    ctx.strokeStyle='#788b9b'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(0,125); ctx.lineTo(180,95); ctx.lineTo(820,95); ctx.lineTo(1000,125); ctx.stroke();
+    // Crackling electric arcs when the bear operates the pantograph.
+    const thisUnitIsSecond = isSecondUnit;
+    const pantographGrip = thisUnitIsSecond ? 'pantograph2' : 'pantograph';
+    // Electrical arcs only run while at least one living rider is assigned to
+    // this pantograph. Falling or jumping off immediately cuts the animation.
+    const stickmanAtThisPantograph = !fallen && gripSelect.value === pantographGrip;
+    const friendAtThisPantograph = !friendFallen && friendGripSelect.value === pantographGrip;
+    const selectedHere = stickmanAtThisPantograph || friendAtThisPantograph;
+    const activeHere = selectedHere && ((thisUnitIsSecond ? rearBoostOn : frontBoostOn) ||
+      (stickmanAtThisPantograph && time < gripDemoUntil) ||
+      (friendAtThisPantograph && time < friendGripDemoUntil));
+    if(activeHere){
+      for(let k=0;k<7;k++){
+        const phase=time*.035+k*1.7, ax=615+Math.sin(phase)*22, ay=305-Math.abs(Math.cos(phase))*28;
+        ctx.strokeStyle = k%2 ? '#7df7ff' : '#fff36b'; ctx.lineWidth=2.5;
+        ctx.beginPath(); ctx.moveTo(ax,ay);
+        for(let j=1;j<=4;j++) ctx.lineTo(ax+Math.sin(phase+j*2.2)*12*j, ay-j*9);
+        ctx.stroke();
+      }
+      ctx.fillStyle='#fff36b';ctx.font='bold 15px system-ui';ctx.fillText('⚡ ZZZT! ⚡',665,270);
+    }
+    // nose lights at both ends
+    ctx.fillStyle='#fff5bd'; ctx.beginPath(); ctx.arc(34,418,7,0,Math.PI*2); ctx.arc(966,418,7,0,Math.PI*2); ctx.fill();
+    // wheels with speed-based rotational motion blur
+    for(let x=245;x<900;x+=190){
+      ctx.fillStyle='#263544';ctx.beginPath();ctx.arc(x,468,22,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#9eabb7';ctx.beginPath();ctx.arc(x,468,9,0,Math.PI*2);ctx.fill();
+      const blur = Math.min(1, speed / 1200);
+      if(blur > 0.04){
+        ctx.save();
+        ctx.globalAlpha = blur * 0.62;
+        ctx.strokeStyle = '#dce8f2';
+        ctx.lineWidth = 3 + blur * 3;
+        const spin = time * (0.012 + blur * 0.075);
+        for(let j=0;j<3;j++){
+          const start = spin + j * (Math.PI * 2 / 3);
+          ctx.beginPath();
+          ctx.arc(x,468,18 + j*1.5,start,start + 1.05 + blur*1.2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    line(0,493,1000,493,'#45596a',5); line(0,516,1000,516,'#45596a',5);
+  }
+  function drawSideBear(x,y,rot=0,gripping=true,lie=0,pullingPantograph=false) {
+    // Original side-profile bear, mirrored so it faces the same direction as the stickman.
+    ctx.save(); ctx.translate(x,y); ctx.scale(-1,1); ctx.rotate(rot + lie);
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.strokeStyle='#65402c'; ctx.lineWidth=13;
+    ctx.beginPath(); ctx.moveTo(-14,24); ctx.lineTo(-20,47); ctx.stroke();
+    ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(0,12,40,29,-0.04,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#4b2c20'; ctx.lineWidth=15;
+    ctx.beginPath(); ctx.moveTo(16,25); ctx.lineTo(24,48); ctx.stroke();
+    ctx.lineWidth=12; ctx.beginPath();
+    if(gripping && pullingPantograph){ctx.moveTo(12,-2);ctx.quadraticCurveTo(0,-25,-7,-48);ctx.moveTo(29,-1);ctx.quadraticCurveTo(45,-25,48,-48);}
+    else if(gripping && noseGripPose){ctx.moveTo(18,-1);ctx.quadraticCurveTo(35,18,48,27);ctx.moveTo(30,2);ctx.quadraticCurveTo(48,18,60,24);}
+    else if(gripping){ctx.moveTo(12,-2);ctx.quadraticCurveTo(24,14,30,31);ctx.moveTo(29,-1);ctx.quadraticCurveTo(42,12,46,29);}
+    else {ctx.moveTo(12,-2);ctx.lineTo(30,-16);ctx.moveTo(29,-1);ctx.lineTo(48,-12);}
+    ctx.stroke();
+    if(gripping){ctx.fillStyle='#8b5636';ctx.beginPath();if(noseGripPose){ctx.arc(48,27,7,0,Math.PI*2);ctx.arc(60,24,7,0,Math.PI*2);}else{ctx.arc(30,31,7,0,Math.PI*2);ctx.arc(46,29,7,0,Math.PI*2);}ctx.fill();}
+    ctx.fillStyle='#8b5636';ctx.beginPath();ctx.ellipse(24,-14,22,23,-0.25,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(13,-48,11,0,Math.PI*2);ctx.fill();ctx.fillStyle='#d9ad83';ctx.beginPath();ctx.arc(13,-48,5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#8b5636';ctx.beginPath();ctx.ellipse(30,-34,27,25,-0.12,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#d9ad83';ctx.beginPath();ctx.ellipse(51,-24,18,12,0.12,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#171717';ctx.beginPath();ctx.arc(39,-40,3.2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.ellipse(66,-25,5,4,0,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+  }
+  function drawFrontBear(x,y,rot=0,gripping=true,lie=0,pullingPantograph=false) {
+    // The very earliest bear model: both eyes visible, looking directly toward the camera.
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot + lie);
+    ctx.strokeStyle='#4b2c20'; ctx.lineWidth=15; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(-20,25); ctx.lineTo(-24,48); ctx.moveTo(20,25); ctx.lineTo(24,48); ctx.stroke();
+    ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(0,12,39,34,0,0,Math.PI*2); ctx.fill();
+    ctx.lineWidth=13; ctx.beginPath();
+    if(gripping && pullingPantograph){ctx.moveTo(-27,0);ctx.quadraticCurveTo(-40,-28,-42,-48);ctx.moveTo(27,0);ctx.quadraticCurveTo(40,-28,42,-48);}
+    else if(gripping && noseGripPose){ctx.moveTo(-27,0);ctx.quadraticCurveTo(-48,28,-62,26);ctx.moveTo(27,0);ctx.quadraticCurveTo(48,28,62,26);}
+    else if(gripping){ctx.moveTo(-27,0);ctx.quadraticCurveTo(-48,12,-43,31);ctx.moveTo(27,0);ctx.quadraticCurveTo(48,12,43,31);}
+    else {ctx.moveTo(-27,0);ctx.lineTo(-47,-9);ctx.moveTo(27,0);ctx.lineTo(47,-9);}
+    ctx.stroke();
+    // No separate brown hand blobs: keep the original front-facing bear clean while gripping.
+    ctx.fillStyle='#8b5636';ctx.beginPath();ctx.arc(-24,-35,13,0,Math.PI*2);ctx.arc(24,-35,13,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(0,-29,34,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#d9ad83';ctx.beginPath();ctx.ellipse(0,-18,20,14,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#211a18';ctx.beginPath();ctx.ellipse(0,-24,7,5,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='white';ctx.beginPath();ctx.arc(-12,-34,5,0,Math.PI*2);ctx.arc(12,-34,5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#171717';ctx.beginPath();ctx.arc(-12,-34,2.3,0,Math.PI*2);ctx.arc(12,-34,2.3,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+  }
+  function drawBear(x,y,rot=0,gripping=true,lie=0,isRed=false,pullingPantograph=false) {
+    const model = isRed ? friendModelSelect.value : characterModelSelect.value;
+    if(model==='sideBear') return drawSideBear(x,y,rot,gripping,lie,pullingPantograph);
+    if(model==='frontBear') return drawFrontBear(x,y,rot,gripping,lie,pullingPantograph);
+    return drawStickman(x,y,rot,gripping,lie,isRed,pullingPantograph);
+  }
+  function drawTrain() {
+    // Two complete copies of the original train artwork, coupled nose-to-nose.
+    // Each unit is only horizontally fitted to the wider scene; its original
+    // body, windows, stripe, wheels, lights and pantograph are reused unchanged.
+    ctx.save();
+    ctx.scale(0.8, 1);
+    drawTrainUnit(pantographLiftA, false);
+    ctx.translate(1000, 0);
+    drawTrainUnit(pantographLiftB, true);
+    ctx.restore();
+    // Realistic central mechanical coupling joining the facing train noses.
+    ctx.save();
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.fillStyle='#263544'; ctx.fillRect(793,421,14,24);
+    ctx.fillStyle='#52687a'; ctx.fillRect(791,426,18,8);
+    ctx.strokeStyle='#1b2835'; ctx.lineWidth=7;
+    ctx.beginPath(); ctx.moveTo(793,434); ctx.lineTo(807,434); ctx.stroke();
+    ctx.fillStyle='#8798a7'; ctx.beginPath(); ctx.arc(800,434,6,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#263544'; ctx.beginPath(); ctx.arc(800,434,3,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function draw() {
+    const w=1600,h=562;
+    const sky=ctx.createLinearGradient(0,0,0,370); sky.addColorStop(0,'#75c6ed'); sky.addColorStop(1,'#e3f5f7');
+    ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+    // Choose the landscape behind the train. Both scenes use layered silhouettes
+    // and gentle speed-based parallax so the train feels like it is travelling.
+    const scenery=scenerySelect.value;
+    if(scenery==='mountains'){
+      ctx.fillStyle='#9bb7c4';ctx.beginPath();ctx.moveTo(0,365);
+      for(let x=0;x<=1700;x+=170){const peak=245+(Math.sin(x*.013)+1)*28;ctx.lineTo(x+85,peak);ctx.lineTo(x+170,365);}
+      ctx.lineTo(1700,490);ctx.lineTo(0,490);ctx.closePath();ctx.fill();
+      ctx.fillStyle='#6f91a4';ctx.beginPath();ctx.moveTo(0,390);
+      for(let x=0;x<=1700;x+=220){ctx.lineTo(x+110,270+(Math.sin(x*.009+1)*22));ctx.lineTo(x+220,390);}
+      ctx.lineTo(1700,490);ctx.lineTo(0,490);ctx.closePath();ctx.fill();
+      // Snow caps on the higher peaks.
+      ctx.fillStyle='#edf5f5';
+      for(let x=85;x<1700;x+=170){const peak=245+(Math.sin((x-85)*.013)+1)*28;ctx.beginPath();ctx.moveTo(x-25,peak+34);ctx.lineTo(x,peak);ctx.lineTo(x+26,peak+35);ctx.lineTo(x+10,peak+28);ctx.lineTo(x,peak+35);ctx.lineTo(x-10,peak+27);ctx.closePath();ctx.fill();}
+      ctx.fillStyle='#557d91';ctx.fillRect(0,382,1600,108);
+    } else {
+      // Original simple pine-tree scenery, with movement reversed so trees
+      // travel right as the train speeds up (opposite the previous direction).
+      ctx.fillStyle='#9bc7a0';ctx.fillRect(0,300,1600,190);
+      const drawPine=(x,base,scale,color)=>{
+        ctx.fillStyle=color;ctx.beginPath();
+        ctx.moveTo(x,base-92*scale);
+        ctx.lineTo(x-31*scale,base-40*scale);
+        ctx.lineTo(x-17*scale,base-40*scale);
+        ctx.lineTo(x-39*scale,base-10*scale);
+        ctx.lineTo(x+39*scale,base-10*scale);
+        ctx.lineTo(x+17*scale,base-40*scale);
+        ctx.lineTo(x+31*scale,base-40*scale);
+        ctx.closePath();ctx.fill();
+        ctx.fillStyle='#725b43';ctx.fillRect(x-4*scale,base-10*scale,8*scale,25*scale);
+      };
+      const drift=(time*(speed/1200*.8))%190; // scenery freezes completely at 0 km/h
+      for(let i=-1;i<11;i++)drawPine(i*190+drift+60,405,.9,'#57946e');
+      for(let i=-1;i<14;i++)drawPine(i*145+(drift*.65)+30,430,.68,'#397b5a');
+      ctx.fillStyle='#477d55';ctx.fillRect(0,438,1600,52);
+    }
+    // sun
+    ctx.fillStyle='#fff1ae';ctx.beginPath();ctx.arc(830,95,43,0,Math.PI*2);ctx.fill();
+    // Soft, layered clouds with natural parallax and speed-responsive drift.
+    clouds.forEach(c=>{
+      const x=c.x, y=c.y, r=c.scale;
+      ctx.save(); ctx.globalAlpha=c.opacity; ctx.fillStyle='#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(x,y+9*r,34*r,13*r,0,0,Math.PI*2);
+      ctx.ellipse(x-19*r,y+5*r,18*r,12*r,0,0,Math.PI*2);
+      ctx.ellipse(x+1*r,y-3*r,23*r,20*r,0,0,Math.PI*2);
+      ctx.ellipse(x+23*r,y+5*r,21*r,14*r,0,0,Math.PI*2);
+      ctx.fill(); ctx.restore();
+    });
+    // ground streaks
+    for(let i=0;i<24;i++){let x=((i*53-time*(0.7+speed/100))%1700+1700)%1700-50;line(x,330+(i%4)*30,x+35+speed/20,330+(i%4)*30,'#6eaa88',2);}
+    drawTrain();
+    // wind streaks intensify with speed
+    const windStrength=speed/1200;
+    ctx.strokeStyle='#ffffffcc';ctx.lineWidth=2;
+    // Airflow runs opposite the train's leftward travel: wind streaks move right.
+    wind.forEach(p=>{p.x+= (2+windStrength*24); if(p.x > 1690){p.x=-90;p.y=75+Math.random()*275;} ctx.globalAlpha=0.15+windStrength*.75;line(p.x,p.y,p.x-p.len*(.5+windStrength),p.y,'#ffffff',1+windStrength*2);});
+    ctx.globalAlpha=1;
+    if(!fallen){
+      // At cruising speeds the bear scrambles between the front, middle and rear roof panels.
+      const grip = gripSelect.value;
+      const place = grip === 'pantograph' ? 496 : grip === 'pantograph2' ? 1296 : grip === 'back' ? 692 : grip === 'noseFront' ? 34 : grip === 'noseBack' ? 766 : 116;
+      // No shaking below 100 km/h; smoothly increase the motion above that speed.
+      const shakeStrength = clamp((speed - 100) / 1100, 0, 1);
+      const scramble = grabbed ? 0 : (grip === 'pantograph'
+        ? Math.sin(time*.004)*4*shakeStrength
+        : Math.sin(time*.004 + speed*.01)*(8 + windStrength*18)*shakeStrength);
+      bearX = place + scramble;
+      bearY = (grip === 'noseFront' || grip === 'noseBack') ? 330 : 320;
+      const wobble=grabbed ? 0 : Math.sin(time*.009)*shakeStrength*5;
+      const onNose = grip === 'noseFront' || grip === 'noseBack';
+      // On either nose the bear lies flat; gripping curls both paws around the pointed edge.
+      noseGripPose = onNose;
+      const demoProgress = gripDemoStart < 0 ? 0 : clamp((time-gripDemoStart)/850,0,1);
+      const lieEase = demoProgress*demoProgress*(3-2*demoProgress);
+      // During the grip demo the bear visibly lowers and lies flat, then holds the grip.
+      const lieAngle = grabbed ? (grip === 'noseBack' ? -1 : 1) * (Math.PI/2)*lieEase : 0;
+      const baseAngle = grabbed ? 0 : (onNose ? (grip === 'noseFront' ? -0.10 : 0.10) : Math.sin(time*.006)*windStrength*.10);
+      drawBear(bearX,bearY+wobble,baseAngle,grabbed,lieAngle,false,(grip==='pantograph'||grip==='pantograph2') && grabbed);
+      noseGripPose = false;
+      if(grip === 'pantograph' || grip === 'pantograph2'){
+        ctx.fillStyle='#fff4a8';ctx.font='bold 14px system-ui';ctx.fillText('⚡ POWER GRIP',bearX-55,245);
+      }
+      if(onNose){
+        ctx.fillStyle='#10263c';ctx.font='bold 13px system-ui';ctx.fillText('NOSE GRIP',bearX-37,260);
+      }
+    } else if(fallY < 650) {
+      // The train rushes ahead while the bear slides toward its rear, loses its grip,
+      // tumbles backward, and drops out of view.
+      drawFallMotionBlur(fallX,fallY,fallRot,fallVX,fallVY,false);
+      drawBear(fallX,fallY,fallRot,false);
+    }
+    if(!friendFallen){
+      // Red friend has an independent grip position and movement state.
+      const fg=friendGripSelect.value;
+      const friendPlaces={side:252,back:692,pantograph:496,pantograph2:1296,noseFront:34,noseBack:766};
+      const friendShake=clamp((speed-100)/1100,0,1);
+      friendX=friendPlaces[fg] + (friendGrabbed?0:Math.sin(time*.004+1.7)*(5+windStrength*12)*friendShake);
+      friendY=(fg==='noseFront'||fg==='noseBack')?330:320;
+      friendNoseGripPose=(fg==='noseFront'||fg==='noseBack');
+      const fDemo=friendGripDemoStart<0?0:clamp((time-friendGripDemoStart)/850,0,1);
+      const fLie=friendGrabbed?(fg==='noseBack'?-1:1)*(Math.PI/2)*(fDemo*fDemo*(3-2*fDemo)):0;
+      const fAngle=friendGrabbed?0:(friendNoseGripPose?(fg==='noseFront'?-0.10:0.10):Math.sin(time*.006+1)*windStrength*.10);
+      noseGripPose=friendNoseGripPose;
+      // Match the main stickman's grip behavior: all speed shake stops while the friend is holding on.
+      const friendWobble=friendGrabbed?0:Math.sin(time*.009+1)*friendShake*4;
+      drawBear(friendX,friendY+friendWobble,fAngle,friendGrabbed,fLie,true,(fg==='pantograph'||fg==='pantograph2') && friendGrabbed);
+      noseGripPose=false;friendNoseGripPose=false;
+      ctx.fillStyle='#a71925';ctx.font='bold 12px system-ui';ctx.fillText('FRIEND',friendX-24,friendY-64);
+    }
+    if(friendFallen && friendFallY < 650) {
+      drawFallMotionBlur(friendFallX,friendFallY,friendFallRot,friendFallVX,friendFallVY,true);
+      drawBear(friendFallX,friendFallY,friendFallRot,false,0,true);
+    }
+    // HUD
+    ctx.fillStyle='#10263cdd';ctx.fillRect(22,20,220,54);
+    ctx.fillStyle='white';ctx.font='bold 22px system-ui';ctx.fillText(Math.round(speed)+' km/h',38,55);
+    ctx.fillStyle='#10263c';ctx.font='bold 15px system-ui';ctx.fillText((fallen||friendFallen)?'STICKMAN AIRBORNE!':speed>850?'HOLD ON TIGHT!':'DOUBLE S A P S A N',1380,42);
+    ctx.fillStyle='#10263c';ctx.fillRect(1380,54,190,10);ctx.fillStyle=speed>850?'#ff785f':'#45c8ae';ctx.fillRect(1380,54,190*speed/1200,10);
+  }
+  function frame(now){
+    const dt=Math.min((now-last)/16.67,2);last=now;time+=16.67*dt;
+    const frontPantographActive = frontBoostOn && ((gripSelect.value === 'pantograph' && !fallen) || (friendGripSelect.value === 'pantograph' && !friendFallen));
+    const rearPantographActive = rearBoostOn && ((gripSelect.value === 'pantograph2' && !fallen) || (friendGripSelect.value === 'pantograph2' && !friendFallen));
+    const nearPantograph = frontPantographActive || rearPantographActive;
+    const cloudDrift = (0.18 + speed/1200*2.8) * dt;
+    pantographLiftA += ((frontPantographActive ? 1 : 0) - pantographLiftA) * Math.min(1, 0.055 * dt);
+    pantographLiftB += ((rearPantographActive ? 1 : 0) - pantographLiftB) * Math.min(1, 0.055 * dt);
+    clouds.forEach(c=>{ c.x += cloudDrift*c.layer; if(c.x > 1680) c.x = -100 - Math.random()*100; });
+    // Speed is simulated with acceleration, aerodynamic drag and braking.
+    // The slider sets a requested speed; actual speed approaches it gradually.
+    if(auto.checked && !fallen) targetSpeed = 1200;
+    else if(!auto.checked) targetSpeed = Number(slider.value);
+    targetSpeed = clamp(targetSpeed, 0, 1200);
+    const seconds = dt / 60;
+    const speedError = targetSpeed - speed;
+    const drag = 0.000012 * speed * speed;
+    const traction = speedError > 0 ? Math.min(32, speedError * 0.9 + drag) : 0;
+    const boostPower = (frontPantographActive ? 18 : 0) + (rearPantographActive ? 18 : 0);
+    const braking = speedError < 0 ? Math.min(55, -speedError * 1.8) : 0;
+    const acceleration = traction + boostPower - drag - braking;
+    speed = clamp(speed + acceleration * seconds, 0, 1200);
+    if (speedError < 0 && speed < 0.5) speed = 0;
+    slider.value = Math.round(targetSpeed);
+    speedValue.textContent = Math.round(speed);
+    frontBoostBtn.classList.toggle('boost-on', frontBoostOn);
+    rearBoostBtn.classList.toggle('boost-on', rearBoostOn);
+    if(!fallen && !grabbed && speed>=970){
+      fallen=true;fallX=bearX;fallY=320;fallVX=3.0;fallVY=-1.0;fallRot=0;
+      jumpBtn.disabled=true; slipBtn.disabled=true;
+      status.textContent='The stickman slips backward as the train speeds away! Press Reset stickman to try again.';
+    }
+    if(fallen && fallY < 650){
+      // Airborne motion: gravity pulls down while the train's slipstream carries him rearward.
+      const windPush = 0.035 + (speed/1200)*0.12;
+      fallVX += windPush*dt;
+      fallVY += 0.34*dt;
+      // Train faces left, so the stickman drifts right relative to it.
+      fallX += fallVX*dt;
+      fallY += fallVY*dt;
+      fallRot += 0.055*dt;
+    }
+    if(fallen && fallY >= 650) status.textContent='The stickman has fallen away from the train! Press Reset stickman to try again.';
+    if(!friendFallen && !friendGrabbed && speed>=970){
+      friendFallen=true;friendFallX=friendX;friendFallY=320;friendFallVX=3.0;friendFallVY=-1.0;friendFallRot=0;
+      friendJumpBtn.disabled=true;friendSlipBtn.disabled=true;
+    }
+    if(friendFallen && friendFallY<650){
+      friendFallVX+=(0.035+(speed/1200)*0.12)*dt;
+      friendFallVY+=0.34*dt;friendFallX+=friendFallVX*dt;friendFallY+=friendFallVY*dt;friendFallRot+=0.055*dt;
+    }
+    jumpBtn.disabled = fallen;
+    slipBtn.disabled = fallen;
+    friendJumpBtn.disabled=friendFallen;
+    friendSlipBtn.disabled=friendFallen;
+    draw();requestAnimationFrame(frame);
+  }
+  scenerySelect.addEventListener('change',()=>{status.textContent='Scenery changed to '+scenerySelect.options[scenerySelect.selectedIndex].text+'.';});
+  slider.addEventListener('input',()=>{targetSpeed=Number(slider.value);if(targetSpeed<970 && fallen) status.textContent='The stickman has fallen. Press Reset stickman to get back on the train.';});
+  auto.addEventListener('change',()=>{if(auto.checked){targetSpeed=1200;status.textContent='Auto speed-up on: the train will accelerate toward 1200 km/h.';}else{targetSpeed=Number(slider.value);status.textContent='Manual mode: choose a target speed; the train accelerates and brakes smoothly.';}});
+  gripSelect.addEventListener('change',()=>{
+    const names={side:'side handrails',back:'rear end',pantograph:'front train pantograph',pantograph2:'rear train pantograph',noseFront:'front nose',noseBack:'back nose'};
+    status.textContent=(gripSelect.value==='pantograph'||gripSelect.value==='pantograph2')
+      ? 'The bear is beside the pantograph. Turn on Pantograph boost to accelerate!'
+      : 'The bear is now lying on and gripping the '+names[gripSelect.value]+'. Pantograph boost only works beside the pantograph.';
+  });
+  frontBoostBtn.addEventListener('click',()=>{
+    frontBoostOn = !frontBoostOn;
+    frontBoostBtn.textContent = frontBoostOn ? 'Front pantograph: ON' : 'Front pantograph: Engage';
+    frontBoostBtn.classList.toggle('boost-on', frontBoostOn);
+    status.textContent = frontBoostOn ? 'Front pantograph engaged! Select the front pantograph with either character to use its boost.' : 'Front pantograph boost switched off.';
+  });
+  rearBoostBtn.addEventListener('click',()=>{
+    rearBoostOn = !rearBoostOn;
+    rearBoostBtn.textContent = rearBoostOn ? 'Rear pantograph: ON' : 'Rear pantograph: Engage';
+    rearBoostBtn.classList.toggle('boost-on', rearBoostOn);
+    status.textContent = rearBoostOn ? 'Rear pantograph engaged! Select the rear pantograph with either character to use its boost.' : 'Rear pantograph boost switched off.';
+  });
+  gripAnimBtn.addEventListener('click',()=>{
+    grabbed = !grabbed;
+    if(grabbed){
+      gripDemoStart = time;
+      gripDemoUntil = time + 850;
+      gripAnimBtn.textContent = 'Release';
+      status.textContent = gripSelect.value === 'pantograph'
+        ? 'Holding the pantograph! The stickman cannot fall while Grab is on.'
+        : 'Stickman grabbed the train! He cannot fall while Grab is on.';
+    } else {
+      gripDemoStart = -1;
+      gripDemoUntil = 0;
+      gripAnimBtn.textContent = 'Grab';
+      status.textContent = 'Released! The stickman can fall again at very high speed.';
+    }
+  });
+  jumpBtn.addEventListener('click',()=>{
+    if(fallen) return;
+    // A modest, controlled leap: about 80-90 canvas pixels of rise before gravity wins.
+    fallen=true; grabbed=false; gripDemoStart=-1; gripDemoUntil=0;
+    gripAnimBtn.textContent='Grab';
+    fallX=bearX; fallY=bearY;
+    fallVX=0.45 + (speed/1200)*0.9;
+    fallVY=-7.5;
+    fallRot=0;
+    jumpBtn.disabled=true; slipBtn.disabled=true;
+    status.textContent='The stickman jumped off! Gravity brings him down while the train’s slipstream carries him backward.';
+  });
+  slipBtn.addEventListener('click',()=>{
+    if(fallen) return;
+    // Lose footing first, then slide and tumble off; wind drift scales with train speed.
+    fallen=true; grabbed=false; gripDemoStart=-1; gripDemoUntil=0;
+    gripAnimBtn.textContent='Grab';
+    fallX=bearX; fallY=bearY;
+    fallVX=2.4 + (speed/1200)*1.5;
+    fallVY=-2.2;
+    fallRot=0.08;
+    jumpBtn.disabled=true; slipBtn.disabled=true;
+    status.textContent='The stickman lost his footing and is slipping off the train!';
+  });
+  friendGripSelect.addEventListener('change',()=>{
+    status.textContent='The red friend moved to '+friendGripSelect.options[friendGripSelect.selectedIndex].text+'.';
+  });
+  gripSelect.addEventListener('change',()=>{
+    status.textContent='The stickman moved to '+gripSelect.options[gripSelect.selectedIndex].text+'.';
+  });
+  friendGrabBtn.addEventListener('click',()=>{
+    if(friendFallen)return;friendGrabbed=!friendGrabbed;
+    if(friendGrabbed){friendGripDemoStart=time;friendGripDemoUntil=time+850;friendGrabBtn.textContent='Friend: Release';status.textContent='The red friend grabbed the train!';}
+    else{friendGripDemoStart=-1;friendGripDemoUntil=0;friendGrabBtn.textContent='Friend: Grab';status.textContent='The red friend released the train.';}
+  });
+  friendJumpBtn.addEventListener('click',()=>{
+    if(friendFallen)return;friendFallen=true;friendGrabbed=false;friendGripDemoStart=-1;friendGripDemoUntil=0;friendGrabBtn.textContent='Friend: Grab';
+    friendFallX=friendX;friendFallY=friendY;friendFallVX=0.45+(speed/1200)*0.9;friendFallVY=-7.5;friendFallRot=0;
+    status.textContent='The red friend jumped off the train!';
+  });
+  friendSlipBtn.addEventListener('click',()=>{
+    if(friendFallen)return;friendFallen=true;friendGrabbed=false;friendGripDemoStart=-1;friendGripDemoUntil=0;friendGrabBtn.textContent='Friend: Grab';
+    friendFallX=friendX;friendFallY=friendY;friendFallVX=2.4+(speed/1200)*1.5;friendFallVY=-2.2;friendFallRot=0.08;
+    status.textContent='The red friend lost his footing and is slipping off the train!';
+  });
+  friendResetBtn.addEventListener('click',()=>{friendFallen=false;friendGrabbed=false;friendGrabBtn.textContent='Friend: Grab';friendJumpBtn.disabled=false;friendSlipBtn.disabled=false;friendGripDemoStart=-1;friendGripDemoUntil=0;friendFallX=660;friendFallY=320;friendFallVX=0;friendFallVY=0;friendFallRot=0;friendX=660;status.textContent='The red friend is back on the train!';});
+  reset.addEventListener('click',()=>{fallen=false;grabbed=false;gripAnimBtn.textContent='Grab';jumpBtn.disabled=false;slipBtn.disabled=false;gripDemoStart=-1;gripDemoUntil=0;fallX=490;fallY=320;fallVX=0;fallVY=0;fallRot=0;bearX=490;targetSpeed=Number(slider.value);status.textContent='The stickman is back on the roof. Good luck!';});
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
