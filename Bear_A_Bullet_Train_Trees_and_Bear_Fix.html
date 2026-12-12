@@ -316,11 +316,59 @@
     ctx.fillStyle='#171717';ctx.beginPath();ctx.arc(-12,-34,2.3,0,Math.PI*2);ctx.arc(12,-34,2.3,0,Math.PI*2);ctx.fill();
     ctx.restore();
   }
+  function drawLyingRider(x,y,rot=0,isRed=false,model='stickman') {
+    // Secure roof-hugging pose: head faces the train's direction (left),
+    // torso stays low, both hands hold the roof, and legs trail naturally.
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    const red=isRed, ink=red?'#b51f2b':'#17212b';
+    const skin=model==='sideBear'||model==='frontBear'?'#8b5636':'#f4f4f4';
+    if(model==='sideBear' || model==='frontBear') {
+      // Bear body stretched along the roof, with relaxed trailing hind legs.
+      ctx.strokeStyle='#65402c'; ctx.lineWidth=14;
+      ctx.beginPath(); ctx.moveTo(20,1); ctx.quadraticCurveTo(38,7,48,13); ctx.moveTo(26,3); ctx.quadraticCurveTo(43,0,55,7); ctx.stroke();
+      ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(17,0,35,16,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(-31,-1,18,17,0,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(-42,-12,7,0,Math.PI*2); ctx.arc(-42,10,7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#d9ad83'; ctx.beginPath(); ctx.ellipse(-47,1,10,7,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#171717'; ctx.beginPath(); ctx.arc(-35,-5,2.4,0,Math.PI*2); ctx.fill();
+      // Even the original front-facing bear turns into a left-facing side profile
+      // while lying down: one visible eye and a muzzle pointing toward travel.
+      if(model==='frontBear') {
+        // Turn the original camera-facing bear fully into a left-facing travel profile while grabbing.
+        ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(-42,-2,17,13,-0.08,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='#d9ad83'; ctx.beginPath(); ctx.ellipse(-53,2,12,8,0,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='#171717'; ctx.beginPath(); ctx.ellipse(-64,1,4,3,0,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='white'; ctx.beginPath(); ctx.arc(-39,-9,4,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='#171717'; ctx.beginPath(); ctx.arc(-40,-9,1.8,0,Math.PI*2); ctx.fill();
+      }
+      // Forelegs reach down and plant both paws on the train roof.
+      ctx.strokeStyle='#8b5636'; ctx.lineWidth=10;
+      ctx.beginPath(); ctx.moveTo(-8,-5); ctx.quadraticCurveTo(-3,10,-10,23); ctx.moveTo(7,-5); ctx.quadraticCurveTo(14,10,13,23); ctx.stroke();
+      ctx.fillStyle='#8b5636'; ctx.beginPath(); ctx.ellipse(-10,24,8,5,0,0,Math.PI*2); ctx.ellipse(13,24,8,5,0,0,Math.PI*2); ctx.fill();
+    } else {
+      // Stickman/red friend: flat torso, relaxed legs pointing behind.
+      ctx.strokeStyle=red?'#e04450':'#46515d'; ctx.lineWidth=7;
+      ctx.beginPath(); ctx.moveTo(19,1); ctx.quadraticCurveTo(34,8,43,12); ctx.moveTo(20,3); ctx.quadraticCurveTo(32,-5,45,-2); ctx.stroke();
+      ctx.strokeStyle=ink; ctx.lineWidth=9; ctx.beginPath(); ctx.moveTo(-17,0); ctx.lineTo(22,0); ctx.stroke();
+      // Both arms bend down to grip the roof with visible hands.
+      ctx.lineWidth=7; ctx.beginPath(); ctx.moveTo(-5,-1); ctx.quadraticCurveTo(-2,10,-9,22); ctx.moveTo(10,-1); ctx.quadraticCurveTo(17,10,15,22); ctx.stroke();
+      ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(-9,24,4.5,0,Math.PI*2); ctx.arc(15,24,4.5,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#f4f4f4'; ctx.strokeStyle=ink; ctx.lineWidth=4; ctx.beginPath(); ctx.arc(-32,-1,16,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle=red?'#74131d':'#202a36'; ctx.beginPath(); ctx.moveTo(-46,-3); ctx.lineTo(-53,1); ctx.lineTo(-45,5); ctx.quadraticCurveTo(-33,12,-19,4); ctx.lineTo(-18,-3); ctx.quadraticCurveTo(-33,-9,-46,-3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(-38,-6,2.2,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
   function drawBear(x,y,rot=0,gripping=true,lie=0,isRed=false,pullingPantograph=false) {
     const model = isRed ? friendModelSelect.value : characterModelSelect.value;
-    if(model==='sideBear') return drawSideBear(x,y,rot,gripping,lie,pullingPantograph);
-    if(model==='frontBear') return drawFrontBear(x,y,rot,gripping,lie,pullingPantograph);
-    return drawStickman(x,y,rot,gripping,lie,isRed,pullingPantograph);
+    if(gripping && lie > 0.015 && !pullingPantograph) {
+      // Draw one pose only (no translucent double-image/ghosting during the grab).
+      drawLyingRider(x,y,rot,isRed,model); return;
+    }
+    if(model==='sideBear') return drawSideBear(x,y,rot,gripping,0,pullingPantograph);
+    if(model==='frontBear') return drawFrontBear(x,y,rot,gripping,0,pullingPantograph);
+    return drawStickman(x,y,rot,gripping,0,isRed,pullingPantograph);
   }
   function drawTrain() {
     // Two complete copies of the original train artwork, coupled nose-to-nose.
@@ -414,7 +462,10 @@
         ? Math.sin(time*.004)*4*shakeStrength
         : Math.sin(time*.004 + speed*.01)*(8 + windStrength*18)*shakeStrength);
       bearX = place + scramble;
-      bearY = (grip === 'noseFront' || grip === 'noseBack') ? 330 : 320;
+      const roofContactY = grip === 'noseFront' ? 407 : 342;
+      // Standing pose anchor: the character's lowest feet/paws end exactly at the roof (y=342).
+      const normalBearY = grip === 'noseFront' ? 359 : grip === 'noseBack' ? 294 : 294;
+      bearY = grabbed ? (grip === 'pantograph' || grip === 'pantograph2' ? 296 : normalBearY + (roofContactY-normalBearY)*((gripDemoStart < 0 ? 1 : clamp((time-gripDemoStart)/850,0,1))**2*(3-2*clamp((time-gripDemoStart)/850,0,1)))) : normalBearY;
       const wobble=grabbed ? 0 : Math.sin(time*.009)*shakeStrength*5;
       const onNose = grip === 'noseFront' || grip === 'noseBack';
       // On either nose the bear lies flat; gripping curls both paws around the pointed edge.
@@ -422,7 +473,7 @@
       const demoProgress = gripDemoStart < 0 ? 0 : clamp((time-gripDemoStart)/850,0,1);
       const lieEase = demoProgress*demoProgress*(3-2*demoProgress);
       // During the grip demo the bear visibly lowers and lies flat, then holds the grip.
-      const lieAngle = grabbed ? (grip === 'noseBack' ? -1 : 1) * (Math.PI/2)*lieEase : 0;
+      const lieAngle = grabbed && grip !== 'pantograph' && grip !== 'pantograph2' ? lieEase : 0;
       const baseAngle = grabbed ? 0 : (onNose ? (grip === 'noseFront' ? -0.10 : 0.10) : Math.sin(time*.006)*windStrength*.10);
       drawBear(bearX,bearY+wobble,baseAngle,grabbed,lieAngle,false,(grip==='pantograph'||grip==='pantograph2') && grabbed);
       noseGripPose = false;
@@ -444,10 +495,15 @@
       const friendPlaces={side:252,back:692,pantograph:496,pantograph2:1296,noseFront:34,noseBack:766};
       const friendShake=clamp((speed-100)/1100,0,1);
       friendX=friendPlaces[fg] + (friendGrabbed?0:Math.sin(time*.004+1.7)*(5+windStrength*12)*friendShake);
-      friendY=(fg==='noseFront'||fg==='noseBack')?330:320;
+      const friendRoofY = fg === 'noseFront' ? 407 : 342;
+      // Keep the friend's feet/paws planted on the roof in the standing pose.
+      const friendNormalY = fg==='noseFront' ? 359 : 294;
+      const friendEaseRaw=friendGripDemoStart<0?1:clamp((time-friendGripDemoStart)/850,0,1);
+      const friendEase=friendEaseRaw*friendEaseRaw*(3-2*friendEaseRaw);
+      friendY=friendGrabbed?(fg==='pantograph'||fg==='pantograph2'?296:friendNormalY+(friendRoofY-friendNormalY)*friendEase):friendNormalY;
       friendNoseGripPose=(fg==='noseFront'||fg==='noseBack');
       const fDemo=friendGripDemoStart<0?0:clamp((time-friendGripDemoStart)/850,0,1);
-      const fLie=friendGrabbed?(fg==='noseBack'?-1:1)*(Math.PI/2)*(fDemo*fDemo*(3-2*fDemo)):0;
+      const fLie=friendGrabbed && fg!=='pantograph' && fg!=='pantograph2' ? (fDemo*fDemo*(3-2*fDemo)) : 0;
       const fAngle=friendGrabbed?0:(friendNoseGripPose?(fg==='noseFront'?-0.10:0.10):Math.sin(time*.006+1)*windStrength*.10);
       noseGripPose=friendNoseGripPose;
       // Match the main stickman's grip behavior: all speed shake stops while the friend is holding on.
